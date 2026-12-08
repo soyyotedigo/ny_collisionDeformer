@@ -1,0 +1,453 @@
+// nyCollisionDeformer: Attribute Editor layout, setup commands and the
+// Deform menu entries. Sourced by the plug-in when it loads.
+
+//custom attribute editor
+global proc AEnyCollisionDeformerTemplate( string $NODE_NAME )
+{
+    editorTemplate -beginScrollLayout;
+
+        editorTemplate -beginLayout "Deformer Settings" -collapse 0;
+            editorTemplate -addControl "envelope";
+        editorTemplate -endLayout;
+
+        editorTemplate -beginLayout "Collision" -collapse 0;
+            editorTemplate -addControl "collisionMode";
+            editorTemplate -addControl "collisionOffset";
+        editorTemplate -endLayout;
+
+        editorTemplate -beginLayout "Bulge Settings" -collapse 0;
+            editorTemplate -addControl "bulgeDistance";
+            editorTemplate -addControl "bulgeStrength";
+            editorTemplate -addControl "bulgeAlongCollider";
+            AEaddRampControl( $NODE_NAME + ".bulgeRamp" );
+        editorTemplate -endLayout;
+
+        editorTemplate -beginLayout "Volume" -collapse 0;
+            editorTemplate -addControl "preserveVolume";
+        editorTemplate -endLayout;
+
+        editorTemplate -beginLayout "Smoothing" -collapse 0;
+            editorTemplate -addControl "smoothMode";
+            editorTemplate -addControl "smoothIterations";
+        editorTemplate -endLayout;
+
+        editorTemplate -beginLayout "Elasticity" -collapse 1;
+            editorTemplate -addControl "recovery";
+            editorTemplate -addControl "startFrame";
+        editorTemplate -endLayout;
+
+        editorTemplate -suppress "colliderList";
+        editorTemplate -suppress "boundingBoxList";
+        editorTemplate -suppress "currentTime";
+        editorTemplate -suppress "bulgeWeightList";
+        editorTemplate -suppress "smoothWeightList";
+        editorTemplate -suppress "colliderWeightList";
+        editorTemplate -suppress "colliderPaintWeightList";
+        editorTemplate -suppress "colliderPaintIndex";
+
+        AEdependNodeTemplate $NODE_NAME;
+
+    editorTemplate -addExtraControls;
+    editorTemplate -endScrollLayout;
+}
+
+// The nyCollisionDeformer in the history of a mesh (transform or shape), or "".
+global proc string nyCollision_findDeformer( string $object )
+{
+    string $history[] = `listHistory -pruneDagObjects true $object`;
+    for ($node in $history)
+    {
+        if (`nodeType $node` == "nyCollisionDeformer")
+            return $node;
+    }
+    return "";
+}
+
+// First mesh shape under a transform (or the shape itself).
+proc string nyCollision_meshShape( string $object )
+{
+    if (`nodeType $object` == "mesh")
+        return $object;
+    string $shapes[] = `listRelatives -shapes -noIntermediate -fullPath -type "mesh" $object`;
+    if (size($shapes) == 0)
+        return "";
+    return $shapes[0];
+}
+
+proc nyCollision_connectCollider( string $collider, string $deformer, int $index )
+{
+    string $colliderShape = nyCollision_meshShape($collider);
+    if ($colliderShape == "")
+        error ($collider + " has no mesh to collide with.");
+    connectAttr -f ($colliderShape + ".worldMesh[0]") ($deformer + ".colliderList[" + $index + "]");
+    connectAttr -f ($collider + ".boundingBoxMin") ($deformer + ".boundingBoxList[" + $index + "].boundingBoxMin");
+    connectAttr -f ($collider + ".boundingBoxMax") ($deformer + ".boundingBoxList[" + $index + "].boundingBoxMax");
+}
+
+//initial deformer setup
+global proc string nyCollision_create()
+{
+    string $selList[] = `ls -sl -ap -long`;
+    if (size($selList) != 2)
+        error "Please select collider, then deforming object only to create the deformer.";
+
+    string $collider = $selList[0];
+    string $deforming = $selList[1];
+    string $deformer[] = `deformer -typ "nyCollisionDeformer" $deforming`;
+    nyCollision_connectCollider($collider, $deformer[0], 0);
+    // Elasticity needs the current frame.
+    if (`objExists time1`)
+        connectAttr -f time1.outTime ($deformer[0] + ".currentTime");
+    select -r $deforming;
+    return $deformer[0];
+}
+
+//adding collider to the deformer
+global proc nyCollision_add()
+{
+    string $selList[] = `ls -sl -ap -long`;
+    if (size($selList) != 2)
+        error "Please select collider, then deforming object only to add another collider.";
+
+    string $collider = $selList[0];
+    string $deforming = $selList[1];
+    string $deformerNode = nyCollision_findDeformer($deforming);
+    if ($deformerNode == "")
+        error ($deforming + " has no nyCollisionDeformer. Create one first.");
+
+    int $finalIndex = 0;
+    int $multiIndex[] = `getAttr -mi ($deformerNode + ".colliderList")`;
+    for ($i in $multiIndex)
+    {
+        if ($i >= $finalIndex)
+            $finalIndex = $i + 1;
+    }
+    nyCollision_connectCollider($collider, $deformerNode, $finalIndex);
+}
+
+//removing collider from the deformer
+global proc nyCollision_remove()
+{
+    string $selList[] = `ls -sl -ap -long`;
+    if (size($selList) != 2)
+        error "Please select collider, then deforming object only to remove collider.";
+
+    string $collider = $selList[0];
+    string $deforming = $selList[1];
+    string $deformerNode = nyCollision_findDeformer($deforming);
+    if ($deformerNode == "")
+        error ($deforming + " has no nyCollisionDeformer.");
+
+    // Only the connections into this deformer: the collider may drive others.
+    string $colliderShape = nyCollision_meshShape($collider);
+    string $sources[] = { ($colliderShape + ".worldMesh[0]"), ($collider + ".boundingBoxMin"), ($collider + ".boundingBoxMax") };
+    for ($source in $sources)
+    {
+        string $destinations[] = `listConnections -plugs true -source false -destination true $source`;
+        for ($destination in $destinations)
+        {
+            string $buffer[];
+            tokenize $destination "." $buffer;
+            if ($buffer[0] == $deformerNode)
+                disconnectAttr $source $destination;
+        }
+    }
+}
+
+// The nyCollisionDeformer nodes a collider (transform or shape) drives.
+proc string[] nyCollision_deformersOfCollider( string $object )
+{
+    string $result[];
+    string $shape = nyCollision_meshShape($object);
+    if ($shape == "")
+        return $result;
+    string $nodes[] = `listConnections -source false -destination true -type "nyCollisionDeformer" ($shape + ".worldMesh")`;
+    return stringArrayRemoveDuplicates($nodes);
+}
+
+// The nyCollisionDeformer to paint: the one deforming a selected mesh, the
+// first one a selected collider drives, or the only one in the scene.
+global proc string nyCollision_deformerFromSelection()
+{
+    string $selList[] = `ls -sl -long -objectsOnly`;
+    for ($object in $selList)
+    {
+        string $found = nyCollision_findDeformer($object);
+        if ($found != "")
+            return $found;
+    }
+    for ($object in $selList)
+    {
+        string $driven[] = nyCollision_deformersOfCollider($object);
+        if (size($driven) > 0)
+            return $driven[0];
+    }
+    string $all[] = `ls -type "nyCollisionDeformer"`;
+    if (size($all) == 1)
+        return $all[0];
+    return "";
+}
+
+// Enter the Paint Attributes tool on one of $deformerNode's maps.
+proc nyCollision_enterPaint( string $deformerNode, string $map )
+{
+    // Artisan paints the selected geometry.
+    string $geometry[] = `deformer -q -geometry $deformerNode`;
+    if (size($geometry) == 0)
+        error ($deformerNode + " deforms no geometry.");
+    select -r $geometry;
+
+    source "artAttrCallback.mel";
+    // Forget an attribute whose node no longer exists, so Artisan does not
+    // keep trying to read it.
+    artAttrSyncCurrentAttribute();
+    makePaintable -activateAll false;
+    makePaintable -activate true "nyCollisionDeformer" "*";
+    setArtAttrFilterLabel("nyCollisionDeformer");
+
+    string $tool = "artAttrContext";
+    if (!`artAttrCtx -exists $tool`)
+        rememberCtxSettings `artAttrCtx -i1 "attrPaint.png" -whichTool "general" $tool`;
+    setToolTo $tool;
+    // The same call as picking the attribute in the tool's list: it updates
+    // the context, Artisan's current attribute and the Tool Settings window.
+    artAttrSelected("artAttrCtx", ("nyCollisionDeformer." + $deformerNode + "." + $map));
+    toolPropertyWindow;
+}
+
+// Enter the Paint Attributes tool on one of the deformer's maps
+// ("weights", "bulgeWeights" or "smoothWeights"). Works with the deformed
+// mesh selected, with one of its colliders selected, or with nothing
+// selected when the scene has a single nyCollisionDeformer.
+global proc nyCollision_paint( string $map )
+{
+    string $deformerNode = nyCollision_deformerFromSelection();
+    if ($deformerNode == "")
+        error "Select the deformed mesh (or one of its colliders) to paint its nyCollisionDeformer weights.";
+    nyCollision_enterPaint($deformerNode, $map);
+}
+
+// ---------------------------------------------------------------------------
+// Per-collider weights. Each collider has its own map,
+// colliderWeightList[colliderIndex].colliderWeights, on the first deformed
+// geometry. Artisan paints only per-geometry maps, so the collider being
+// painted is loaded into colliderPaintWeights (which the deformer reads for
+// it while colliderPaintIndex names it) and stored back when another
+// collider is picked.
+
+proc int nyCollision_vertexCount( string $deformerNode )
+{
+    string $geometry[] = `deformer -q -geometry $deformerNode`;
+    if (size($geometry) == 0)
+        error ($deformerNode + " deforms no geometry.");
+    int $counts[] = `polyEvaluate -vertex $geometry[0]`;
+    return $counts[0];
+}
+
+// Copy a per-vertex map, e.g. node.colliderWeightList[2].colliderWeights
+// into node.colliderPaintWeightList[0].colliderPaintWeights. Missing
+// vertices (or a missing source map) read 1. Done in Python: building an
+// 8000-value setAttr in MEL is very slow.
+proc nyCollision_copyMap( string $node, string $fromList, int $fromIndex, string $fromChild,
+                          string $toList, int $toIndex, string $toChild, int $count )
+{
+    python("import maya.cmds as _c\n"
+        + "def _nyCopyMap(node, fl, fi, fc, tl, ti, tc, n):\n"
+        + "    vals = [1.0] * n\n"
+        + "    if fi in (_c.getAttr('%s.%s' % (node, fl), multiIndices=True) or []):\n"
+        + "        plug = '%s.%s[%d].%s' % (node, fl, fi, fc)\n"
+        + "        ids = [i for i in (_c.getAttr(plug, multiIndices=True) or []) if i < n]\n"
+        + "        if ids and ids == list(range(len(ids))):\n"
+        + "            got = _c.getAttr('%s[0:%d]' % (plug, len(ids) - 1))\n"
+        + "            vals[:len(ids)] = got if isinstance(got, list) else [got]\n"
+        + "        else:\n"
+        + "            for i in ids:\n"
+        + "                vals[i] = _c.getAttr('%s[%d]' % (plug, i))\n"
+        + "    _c.setAttr('%s.%s[%d].%s[0:%d]' % (node, tl, ti, tc, n - 1), *vals, size=n)\n");
+    python("_nyCopyMap('" + $node + "', '" + $fromList + "', " + $fromIndex + ", '" + $fromChild + "', '"
+        + $toList + "', " + $toIndex + ", '" + $toChild + "', " + $count + ")");
+}
+
+// colliderList index of $object (a collider transform or shape) on
+// $deformerNode, or -1.
+global proc int nyCollision_colliderIndex( string $deformerNode, string $object )
+{
+    string $shape = nyCollision_meshShape($object);
+    if ($shape == "")
+        return -1;
+    string $plugs[] = `listConnections -source false -destination true -plugs true ($shape + ".worldMesh")`;
+    for ($plug in $plugs)
+    {
+        // startsWith, not gmatch: "[" opens a character class in gmatch.
+        if (startsWith($plug, $deformerNode + ".colliderList["))
+        {
+            string $digits = `match "[0-9]+\\]$" $plug`;
+            return int(`substitute "\\]" $digits ""`);
+        }
+    }
+    return -1;
+}
+
+// Store the painted buffer back into its collider's map.
+global proc nyCollision_commitColliderPaint( string $deformerNode )
+{
+    int $index = `getAttr ($deformerNode + ".colliderPaintIndex")`;
+    if ($index < 0)
+        return;
+    int $count = nyCollision_vertexCount($deformerNode);
+    nyCollision_copyMap($deformerNode, "colliderPaintWeightList", 0, "colliderPaintWeights",
+                        "colliderWeightList", $index, "colliderWeights", $count);
+    setAttr ($deformerNode + ".colliderPaintIndex") -1;
+}
+
+// Paint the weights of collider $index of $deformerNode.
+global proc nyCollision_paintCollider( string $deformerNode, int $index )
+{
+    nyCollision_commitColliderPaint($deformerNode);
+    int $count = nyCollision_vertexCount($deformerNode);
+    nyCollision_copyMap($deformerNode, "colliderWeightList", $index, "colliderWeights",
+                        "colliderPaintWeightList", 0, "colliderPaintWeights", $count);
+    setAttr ($deformerNode + ".colliderPaintIndex") $index;
+    nyCollision_enterPaint($deformerNode, "colliderPaintWeights");
+    print ("Painting the weights of collider " + $index + " of " + $deformerNode + ".\n");
+}
+
+// Menu entry: the collider comes from the selection, or from a dialog when
+// the deformer has several.
+global proc nyCollision_paintColliderWeights()
+{
+    string $deformerNode = nyCollision_deformerFromSelection();
+    if ($deformerNode == "")
+        error "Select the deformed mesh, or a collider, to paint per-collider weights.";
+
+    string $selList[] = `ls -sl -long -objectsOnly`;
+    for ($object in $selList)
+    {
+        int $picked = nyCollision_colliderIndex($deformerNode, $object);
+        if ($picked >= 0)
+        {
+            nyCollision_paintCollider($deformerNode, $picked);
+            return;
+        }
+    }
+
+    string $labels[];
+    int $indices[];
+    int $ids[] = `getAttr -multiIndices ($deformerNode + ".colliderList")`;
+    for ($id in $ids)
+    {
+        string $sources[] = `listConnections -source true -destination false ($deformerNode + ".colliderList[" + $id + "]")`;
+        if (size($sources) == 0)
+            continue;
+        $labels[size($labels)] = $sources[0];
+        $indices[size($indices)] = $id;
+    }
+    if (size($labels) == 0)
+        error ($deformerNode + " has no colliders.");
+    if (size($labels) == 1)
+    {
+        nyCollision_paintCollider($deformerNode, $indices[0]);
+        return;
+    }
+    string $buttons = "";
+    for ($label in $labels)
+        $buttons += " -button \"" + $label + "\"";
+    string $answer = eval ("confirmDialog -title \"Paint Collider Weights\" -message \"Collider to paint on "
+        + $deformerNode + ":\"" + $buttons + " -button \"Cancel\" -cancelButton \"Cancel\" -dismissString \"Cancel\"");
+    for ($i = 0; $i < size($labels); $i++)
+    {
+        if ($answer == $labels[$i])
+        {
+            nyCollision_paintCollider($deformerNode, $indices[$i]);
+            return;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Deform menu
+
+global string $gNyCollisionMenuItems[];
+
+// The Deform menus of every menu set (Modeling, Animation, Rigging).
+proc string[] nyCollision_deformMenus()
+{
+    string $result[];
+    string $menus[] = `lsUI -menus`;
+    for ($menu in $menus)
+    {
+        string $command = `menu -q -postMenuCommand $menu`;
+        if (`gmatch $command "ChaDeformationsMenu*"`)
+            $result[size($result)] = $menu;
+    }
+    return $result;
+}
+
+global proc nyCollision_addMenus()
+{
+    global string $gNyCollisionMenuItems[];
+    nyCollision_removeMenus();
+
+    string $menus[] = nyCollision_deformMenus();
+    for ($menu in $menus)
+    {
+        // Maya fills a Deform menu the first time it opens; fill it now so
+        // its entries come before ours.
+        if (`menu -q -numberOfItems $menu` == 0)
+            eval ("ChaDeformationsMenu \"" + $menu + "\"");
+
+        setParent -menu $menu;
+        $gNyCollisionMenuItems[size($gNyCollisionMenuItems)] =
+            `menuItem -divider true -dividerLabel "Collision Deformer"`;
+        string $sub = `menuItem -subMenu true -tearOff true -label "Collision Deformer"`;
+            menuItem -label "Create Collision Deformer"
+                -annotation "Select the collider, then the mesh to deform."
+                -command "nyCollision_create()";
+            menuItem -label "Add Collider"
+                -annotation "Select the new collider, then the deformed mesh."
+                -command "nyCollision_add()";
+            menuItem -label "Remove Collider"
+                -annotation "Select the collider, then the deformed mesh."
+                -command "nyCollision_remove()";
+            menuItem -divider true;
+            menuItem -label "Paint Collision Weights"
+                -annotation "Paint where the collision acts."
+                -command "nyCollision_paint(\"weights\")";
+            menuItem -label "Paint Bulge Weights"
+                -annotation "Paint where the bulge and the preserved volume go."
+                -command "nyCollision_paint(\"bulgeWeights\")";
+            menuItem -label "Paint Smooth Weights"
+                -annotation "Paint where the smoothing acts."
+                -command "nyCollision_paint(\"smoothWeights\")";
+            menuItem -label "Paint Collider Weights"
+                -annotation "Paint which vertices one collider affects (select that collider, or pick it in the dialog)."
+                -command "nyCollision_paintColliderWeights()";
+        setParent -menu ..;
+        $gNyCollisionMenuItems[size($gNyCollisionMenuItems)] = $sub;
+
+        // Deform > Paint Weights lists one entry per deformer type.
+        string $items[] = `menu -q -itemArray $menu`;
+        for ($item in $items)
+        {
+            if (`gmatch $item "paintWeightsMenu*"`)
+            {
+                string $paintItem = `menuItem -parent ($menu + "|" + $item)
+                    -label "Collision Deformer"
+                    -annotation "Paint the collision weights of the selected mesh."
+                    -command "nyCollision_paint(\"weights\")"`;
+                $gNyCollisionMenuItems[size($gNyCollisionMenuItems)] = $paintItem;
+            }
+        }
+    }
+}
+
+global proc nyCollision_removeMenus()
+{
+    global string $gNyCollisionMenuItems[];
+    for ($item in $gNyCollisionMenuItems)
+    {
+        if (`menuItem -exists $item`)
+            deleteUI -menuItem $item;
+    }
+    clear $gNyCollisionMenuItems;
+}
