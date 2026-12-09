@@ -1,7 +1,8 @@
-name: Maya regression
+name: Regression
 
-# Builds the C++ plug-in for Linux Maya inside a Maya Docker image and checks
-# what it does to a few scenes against cpp/tests/regression_expected.json.
+# Builds the C++ plug-in for Linux Maya inside a Maya Docker image, and for
+# Aztek with Aztek's plug-in kit, and checks what it does to a few scenes
+# against cpp/tests/regression_expected.json (regression_expected_aztek.json).
 
 on:
   push:
@@ -96,4 +97,64 @@ jobs:
           path: |
             ${{ runner.temp }}/plugin/nyCollisionDeformer.so
             maya-${{ matrix.maya_version }}.log
+          if-no-files-found: ignore
+
+  aztek:
+    name: Aztek ${{ matrix.aztek_version }}
+    # Aztek publishes its Linux builds for ARM only.
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Aztek the plug-in is built and shipped for: its kit's plug-in
+        # ABI must match the Aztek that loads it.
+        aztek_version: ["2.2994.0"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Checkout Aztek's plug-in kit
+        uses: actions/checkout@v7
+        with:
+          repository: srlegrand/Aztek
+          ref: v${{ matrix.aztek_version }}
+          path: aztek-src
+          sparse-checkout: devkit
+
+      - name: Download Aztek
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release download "v${{ matrix.aztek_version }}" --repo srlegrand/Aztek \
+            --pattern '*-aarch64.AppImage'
+          chmod +x ./*.AppImage
+          ./*.AppImage --appimage-extract > /dev/null
+          ls squashfs-root
+
+      - name: Build the plug-in
+        run: |
+          cmake -S cpp/aztek -B build/aztek -DAZTEK_SOURCE="$PWD/aztek-src" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/aztek
+
+      - name: Run the regression test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          NYCOL_PLUGIN: ${{ github.workspace }}/cpp/aztek/plug-ins/nyCollisionDeformer.so
+          NYCOL_TESTS: ${{ github.workspace }}/cpp/tests
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/squashfs-root/AppRun" --batch --script cpp/tests/regression.py \
+            | tee "aztek-${{ matrix.aztek_version }}.log"
+
+      - name: Upload the plug-in and log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: aztek-${{ matrix.aztek_version }}-linux-arm64
+          path: |
+            cpp/aztek/plug-ins/nyCollisionDeformer.so
+            aztek-${{ matrix.aztek_version }}.log
           if-no-files-found: ignore
