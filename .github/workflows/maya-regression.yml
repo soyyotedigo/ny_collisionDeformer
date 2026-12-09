@@ -1,0 +1,99 @@
+name: Maya regression
+
+# Builds the C++ plug-in for Linux Maya inside a Maya Docker image and checks
+# what it does to a few scenes against cpp/tests/regression_expected.json.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  maya:
+    name: Maya ${{ matrix.maya_version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        maya_version: ["2026", "2027"]
+    env:
+      IMAGE: mottosso/maya:${{ matrix.maya_version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # A Maya image is 10 GB or more, and Maya 2027's does not fit in the
+      # runner's free disk. Drop preinstalled toolchains this job never uses.
+      - name: Free disk space for the Maya image
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force > /dev/null
+          df -h /
+
+      - name: Pull Maya Docker image
+        run: docker pull "$IMAGE"
+
+      # The devkit headers must match the image's Maya update (2026.1 is API
+      # 20260100), so ask Maya which one it is.
+      - name: Find the devkit for this Maya
+        id: devkit
+        run: |
+          api=$(docker run --rm "$IMAGE" mayapy -c "import maya.standalone; maya.standalone.initialize(); import maya.cmds; print('API', maya.cmds.about(apiVersion=True))" 2>/dev/null | grep '^API ' | cut -d' ' -f2)
+          update=$(( api / 100 % 100 ))
+          base='https://autodesk-adn-transfer.s3-us-west-2.amazonaws.com/ADN+Extranet/M%26E/Maya'
+          if [ "$update" -gt 0 ]; then
+            file="Autodesk_Maya_${{ matrix.maya_version }}_${update}_Update_DEVKIT_Linux.tgz"
+          else
+            file="Autodesk_Maya_${{ matrix.maya_version }}_DEVKIT_Linux.tgz"
+          fi
+          echo "Maya API $api: $file"
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          echo "url=$base/devkit+${{ matrix.maya_version }}/$file" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the devkit
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/devkit.tgz
+          key: maya-devkit-linux-${{ steps.devkit.outputs.api }}
+
+      - name: Download the devkit
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: curl -sSfL -o "$RUNNER_TEMP/devkit.tgz" "${{ steps.devkit.outputs.url }}"
+
+      # Only the Maya and TBB headers: the libraries come from the image.
+      - name: Unpack the headers
+        run: |
+          mkdir -p "$RUNNER_TEMP/devkit"
+          tar xzf "$RUNNER_TEMP/devkit.tgz" -C "$RUNNER_TEMP/devkit" --wildcards \
+            'devkitBase/include/maya/*' 'devkitBase/include/tbb/*' 'devkitBase/include/oneapi/*'
+
+      - name: Build the plug-in
+        run: |
+          NYCOL_OUT="$RUNNER_TEMP/plugin" bash cpp/build_linux.sh "$IMAGE" \
+            "$RUNNER_TEMP/devkit/devkitBase" "${{ matrix.maya_version }}"
+
+      - name: Run the regression test
+        run: |
+          set -o pipefail
+          docker run --rm \
+            -v "$PWD:/repo:ro" \
+            -v "$RUNNER_TEMP/plugin:/plugin:ro" \
+            -e MAYA_SCRIPT_PATH=/repo/cpp/scripts \
+            "$IMAGE" \
+            mayapy /repo/cpp/tests/regression.py /plugin/nyCollisionDeformer.so \
+            | tee "maya-${{ matrix.maya_version }}.log"
+
+      - name: Upload the plug-in and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maya-${{ matrix.maya_version }}-linux
+          path: |
+            ${{ runner.temp }}/plugin/nyCollisionDeformer.so
+            maya-${{ matrix.maya_version }}.log
+          if-no-files-found: ignore

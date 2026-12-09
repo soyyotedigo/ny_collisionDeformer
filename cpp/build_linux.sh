@@ -1,24 +1,26 @@
 #!/usr/bin/env bash
-# Build nyCollisionDeformer.so for Linux Maya 2026 from WSL or Linux, with Docker.
+# Build nyCollisionDeformer.so for Linux Maya from WSL or Linux, with Docker.
 #
-#   cpp/build_linux.sh <maya image> [Maya or devkit folder with include/]
+#   cpp/build_linux.sh <maya image> [Maya or devkit folder with include/] [Maya version]
 #
-# Compiles inside a Docker image of Linux Maya 2026 (Rocky Linux 9, Maya in /usr/autodesk/maya,
-# so the plug-in links Maya's own libOpenMaya and libtbb.so.12), with gcc added once into a local
-# nycol-build:2026 image. The headers come from a Maya install or the Maya devkit (they are the
-# same on Windows and Linux). Writes cpp/maya2026/plug-ins/nyCollisionDeformer.so.
+# Compiles inside a Docker image of Linux Maya (Rocky Linux, Maya in /usr/autodesk/maya, so the
+# plug-in links Maya's own libOpenMaya and libtbb.so.12), with gcc added once into a local
+# nycol-build:<version> image. The headers come from a Maya install or the Maya devkit (they are
+# the same on Windows and Linux). The version defaults to 2026. Writes
+# cpp/maya<version>/plug-ins/nyCollisionDeformer.so, or into $NYCOL_OUT when it is set.
 set -euo pipefail
-image=${1:?usage: build_linux.sh <maya image> [Maya or devkit folder]}
-include=${2:-/mnt/c/Program Files/Autodesk/Maya2026}/include
+image=${1:?usage: build_linux.sh <maya image> [Maya or devkit folder] [Maya version]}
+version=${3:-2026}
+include=${2:-/mnt/c/Program Files/Autodesk/Maya$version}/include
 here=$(cd "$(dirname "$0")" && pwd)
-out=$here/maya2026/plug-ins
-builder=nycol-build:2026
+out=${NYCOL_OUT:-$here/maya$version/plug-ins}
+builder=nycol-build:$version
 
 [ -f "$include/maya/MPxDeformerNode.h" ] || { echo "no Maya headers in $include" >&2; exit 1; }
 if ! docker image inspect "$builder" >/dev/null 2>&1; then
-    docker run --user root --name nycol-build "$image" dnf install -y -q gcc-c++
-    docker commit nycol-build "$builder" >/dev/null
-    docker rm nycol-build >/dev/null
+    docker run --user root --name nycol-build-$version "$image" dnf install -y -q gcc-c++
+    docker commit nycol-build-$version "$builder" >/dev/null
+    docker rm nycol-build-$version >/dev/null
 fi
 mkdir -p "$out"
 docker run --rm --user "$(id -u):$(id -g)" -v "$here/source:/src:ro" -v "$include:/devinc:ro" \

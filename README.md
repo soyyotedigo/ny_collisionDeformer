@@ -104,9 +104,9 @@ The plug-in is written to "cpp/maya2027/plug-ins" and
 `MAYA_LOCATION` if Maya is not in "C:/Program Files/Autodesk/Maya<version>".
 Unload the plug-in in Maya before rebuilding.
 
-Linux (Maya 2026): `cpp/build_linux.sh <maya image> [Maya or devkit folder]`
-compiles "cpp/maya2026/plug-ins/nyCollisionDeformer.so" with Docker, inside an
-image of Linux Maya 2026.
+Linux: `cpp/build_linux.sh <maya image> [Maya or devkit folder] [version]`
+compiles "cpp/maya<version>/plug-ins/nyCollisionDeformer.so" with Docker,
+inside an image of Linux Maya (the version defaults to 2026).
 
 ## Aztek
 
@@ -133,6 +133,21 @@ It writes "cpp/aztek/plug-ins/nyCollisionDeformer.dll" (`.so` on Linux) and
   them (the official 2.803 release does not).
 
 ## Tests
+
+`cpp/tests/regression.py` builds a few small scenes (a box on a sphere with
+each setting in turn, painted maps, a ring on a tube, two colliders, elastic
+recovery over frames) and compares the deformed meshes with
+"cpp/tests/regression_expected.json":
+
+```
+mayapy cpp/tests/regression.py <path to the plug-in>
+```
+
+`--write` stores the current numbers as the new expected ones. The
+[Maya regression](.github/workflows/maya-regression.yml) workflow runs it on
+every push and pull request: it builds the Linux plug-in inside the
+`mottosso/maya` Docker images of Maya 2026 and 2027, with the Autodesk devkit
+of the same update, and fails when a number changes.
 
 `cpp/tests/nyCollision_bench.py` times the deformer and checks collision,
 painted weights and every 3.0 feature inside Maya (`run()`, `features()`,
