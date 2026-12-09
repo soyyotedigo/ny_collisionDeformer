@@ -23,7 +23,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # A Maya image is 10 GB or more, and Maya 2027's does not fit in the
       # runner's free disk. Drop preinstalled toolchains this job never uses.
@@ -56,7 +56,7 @@ jobs:
 
       - name: Restore the devkit
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/devkit.tgz
           key: maya-devkit-linux-${{ steps.devkit.outputs.api }}
@@ -90,7 +90,7 @@ jobs:
 
       - name: Upload the plug-in and log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: maya-${{ matrix.maya_version }}-linux
           path: |
