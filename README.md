@@ -143,11 +143,21 @@ recovery over frames) and compares the deformed meshes with
 mayapy cpp/tests/regression.py <path to the plug-in>
 ```
 
-`--write` stores the current numbers as the new expected ones. The
-[Maya regression](.github/workflows/maya-regression.yml) workflow runs it on
-every push and pull request: it builds the Linux plug-in inside the
-`mottosso/maya` Docker images of Maya 2026 and 2027, with the Autodesk devkit
-of the same update, and fails when a number changes.
+`--write` stores the current numbers as the new expected ones. In Aztek, which
+passes a script no arguments, give the plug-in in `NYCOL_PLUGIN` and run
+`aztek --batch --script cpp/tests/regression.py`; it compares with
+"regression_expected_aztek.json".
+
+The [Regression](.github/workflows/regression.yml) workflow runs it on every
+push and pull request:
+
+- **Maya 2026 and 2027**: it builds the Linux plug-in inside the
+  `mottosso/maya` Docker images, with the Autodesk devkit of the same update.
+- **Aztek 2.2994**: it builds the plug-in with that release's kit and runs it
+  in the release's Linux build, on an ARM runner (Aztek publishes Linux builds
+  for ARM only).
+
+It fails when a number changes.
 
 `cpp/tests/nyCollision_bench.py` times the deformer and checks collision,
 painted weights and every 3.0 feature inside Maya (`run()`, `features()`,

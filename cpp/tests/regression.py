@@ -1,11 +1,16 @@
-"""Regression test for nyCollisionDeformer, run with mayapy.
+"""Regression test for nyCollisionDeformer, run with mayapy or Aztek.
 
     mayapy cpp/tests/regression.py <plug-in file> [--write]
+    NYCOL_PLUGIN=<plug-in file> aztek --batch --script cpp/tests/regression.py
 
 Builds a few small scenes, measures the deformed meshes and compares the
-numbers with cpp/tests/regression_expected.json. --write stores the current
-numbers there instead: run it once with a build known to be right. Exits 1
-when a number differs by more than TOLERANCE or a scene fails.
+numbers with cpp/tests/regression_expected.json (regression_expected_aztek.json
+in Aztek, whose numbers differ slightly: it deforms with face normals).
+--write, or NYCOL_WRITE=1, stores the current numbers there instead: run it
+once with a build known to be right. Aztek hands a script no arguments, so
+there the plug-in comes from NYCOL_PLUGIN, and this folder from NYCOL_TESTS
+(or cpp/tests below the current folder). Exits 1 when a number differs by
+more than TOLERANCE (relative to its size, for the sums) or a scene fails.
 """
 import json
 import os
@@ -18,10 +23,16 @@ maya.standalone.initialize(name="python")
 import maya.cmds as cmds  # noqa: E402  (needs maya.standalone first)
 import maya.mel as mel  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-EXPECTED = os.path.join(HERE, "regression_expected.json")
+try:
+    HERE = os.path.dirname(os.path.abspath(__file__))
+except NameError:  # Aztek's --script runs it without __file__
+    HERE = os.environ.get("NYCOL_TESTS") or os.path.join(os.getcwd(), "cpp", "tests")
+HOST = cmds.about(application=True) if hasattr(cmds, "about") else "maya"
+EXPECTED = os.path.join(HERE, "regression_expected_aztek.json" if HOST == "aztek"
+                        else "regression_expected.json")
 MEL = os.path.join(HERE, "..", "scripts", "nyCollision_procs.mel")
 TOLERANCE = 1e-3
+SKIPPED = "skipped"
 
 
 def points(mesh):
@@ -30,17 +41,31 @@ def points(mesh):
 
 
 def shape_of(mesh, below=None):
-    """Highest point, widest radius around Y and their sums: enough to see a
-    change anywhere on the mesh."""
+    """Highest and lowest point, widest radius around Y, and the mean radius
+    and height: enough to see a change anywhere on the mesh. Means, not sums,
+    so rounding on another processor stays below the tolerance."""
     pts = points(mesh)
     radii = [(x * x + z * z) ** 0.5 for x, y, z in pts if below is None or y < below]
     return {
         "maxY": max(y for _, y, _ in pts),
         "minY": min(y for _, y, _ in pts),
         "maxR": max(radii),
-        "sumR": sum(radii),
-        "sumY": sum(y for _, y, _ in pts),
+        "meanR": sum(radii) / len(radii),
+        "meanY": sum(y for _, y, _ in pts) / len(pts),
     }
+
+
+def weights_settable(deformer, index):
+    """Whether this host applies a weightList value set on a plug-in deformer
+    (Aztek 2.2994 does not: its weights reach only built-in deformers)."""
+    plug = "%s.weightList[0].weights[%d]" % (deformer, index)
+    try:
+        cmds.setAttr(plug, 0.25)
+        applied = abs(cmds.getAttr(plug) - 0.25) < 1e-6
+        cmds.setAttr(plug, 1.0)
+        return applied
+    except Exception:
+        return False
 
 
 def new_scene():
@@ -99,6 +124,10 @@ def scene_painted_maps():
     for label, attr in (("bulgeMap", "bulgeWeightList[0].bulgeWeights"),
                         ("smoothMap", "smoothWeightList[0].smoothWeights"),
                         ("weightsMap", "weightList[0].weights")):
+        if label == "weightsMap" and not weights_settable(d, 0):
+            out[label] = {SKIPPED: "%s %s does not apply weightList values to a plug-in deformer"
+                                   % (HOST, cmds.about(version=True))}
+            continue
         for v in range(len(rest) // 3):
             cmds.setAttr("%s.%s[%d]" % (d, attr, v), 0.0 if rest[v * 3] < 0 else 1.0)
         out[label] = shape_of(ball)
@@ -173,24 +202,28 @@ def run(plugin):
 
 def compare(expected, got, path=""):
     problems = []
-    if isinstance(expected, dict):
+    if isinstance(got, dict) and SKIPPED in got:
+        print("SKIP %s: %s" % (path[:-1], got[SKIPPED]))
+    elif isinstance(expected, dict):
         for key, value in expected.items():
             if key not in got:
                 problems.append("%s%s: missing" % (path, key))
             else:
                 problems += compare(value, got[key], path + key + ".")
     elif isinstance(expected, float):
-        if abs(expected - got) > TOLERANCE:
+        if abs(expected - got) > TOLERANCE * max(1.0, abs(expected)):
             problems.append("%s %.5f, expected %.5f" % (path[:-1], got, expected))
     return problems
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) != 1:
-        sys.exit(__doc__)
-    results = run(args[0])
-    if "--write" in sys.argv:
+    args = [a for a in sys.argv[1:] if a and not a.startswith("--")]
+    plugin = args[0] if args else os.environ.get("NYCOL_PLUGIN")
+    if not plugin:
+        print(__doc__)
+        return 2
+    results = run(plugin)
+    if "--write" in sys.argv or os.environ.get("NYCOL_WRITE") == "1":
         with open(EXPECTED, "w") as f:
             json.dump(results, f, indent=1, sort_keys=True)
             f.write("\n")
@@ -200,8 +233,8 @@ def main():
         expected = json.load(f)
     expected.pop("version", None)
     problems = compare(expected, results)
-    print("nyCollisionDeformer %s, Maya %s: %d values checked"
-          % (results["version"], cmds.about(version=True), count(expected)))
+    print("nyCollisionDeformer %s, %s %s: %d values checked"
+          % (results["version"], HOST, cmds.about(version=True), count(expected)))
     for p in problems:
         print("DIFF " + p)
     print("FAILED" if problems else "OK")
