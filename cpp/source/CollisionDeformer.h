@@ -71,6 +71,16 @@ private:
 	std::vector<RecoveryState> recoveryCache;  // per geoIndex
 	std::map<unsigned int, ColliderCache> colliderCache;  // per colliderList index
 
+	// Bulge ramp sampled into a table, resampled only when its entries change:
+	// Aztek reads the ramp through the scene on every sample.
+	struct RampCache
+	{
+		std::vector<float> key;    // positions, values and interpolations
+		std::vector<float> table;  // RAMP_SAMPLES + 1 samples
+	};
+	RampCache rampCache;
+	const std::vector<float>& bulgeRampTable();
+
 	static MObject colliderList;
 	static MObject boundingBoxMin;
 	static MObject boundingBoxMax;

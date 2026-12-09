@@ -197,6 +197,18 @@ proc nyCollision_enterPaint( string $deformerNode, string $map )
         error ($deformerNode + " deforms no geometry.");
     select -r $geometry;
 
+    // Aztek: its own Paint Attributes tool, which paints a plug-in deformer's
+    // weights and the maps it made paintable; no named Artisan contexts there.
+    if (`about -application` == "aztek")
+    {
+        makePaintable -activate true "nyCollisionDeformer" $map;
+        ArtPaintAttrTool;
+        artAttrCtx -e -attrSelected ("nyCollisionDeformer." + $deformerNode + "." + $map) artAttrContext;
+        if (`exists toolPropertyWindow`)
+            toolPropertyWindow;
+        return;
+    }
+
     source "artAttrCallback.mel";
     // Forget an attribute whose node no longer exists, so Artisan does not
     // keep trying to read it.

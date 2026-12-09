@@ -445,6 +445,32 @@ CollisionDeformerNode::ColliderCache* CollisionDeformerNode::colliderFor(unsigne
 	return &cache;
 }
 
+const std::vector<float>& CollisionDeformerNode::bulgeRampTable()
+{
+	MRampAttribute ramp(thisMObject(), bulgeRamp);
+	MIntArray indexes;
+	MFloatArray positions;
+	MFloatArray values;
+	MIntArray interps;
+	ramp.getEntries(indexes, positions, values, interps);
+	std::vector<float> key;
+	key.reserve(positions.length() * 3);
+	for (unsigned int i = 0; i < positions.length(); i++)
+	{
+		key.push_back(positions[i]);
+		key.push_back(values[i]);
+		key.push_back((float)interps[i]);
+	}
+	if (rampCache.table.size() != RAMP_SAMPLES + 1 || key != rampCache.key)
+	{
+		rampCache.table.assign(RAMP_SAMPLES + 1, 0.0f);
+		for (int i = 0; i <= RAMP_SAMPLES; i++)
+			ramp.getValueAtPosition((float)i / RAMP_SAMPLES, rampCache.table[i]);
+		rampCache.key.swap(key);
+	}
+	return rampCache.table;
+}
+
 MStatus CollisionDeformerNode::deform(MDataBlock& dataBlock,
 										MItGeometry& geoIter,
 										const MMatrix& matrix,
@@ -591,10 +617,7 @@ MStatus CollisionDeformerNode::deform(MDataBlock& dataBlock,
 	std::vector<Vec3> world(rest);
 
 	// Bulge falloff curve, sampled once.
-	MRampAttribute bulgeHandle(thisMObject(), bulgeRamp);
-	std::vector<float> rampTable(RAMP_SAMPLES + 1);
-	for (int i = 0; i <= RAMP_SAMPLES; i++)
-		bulgeHandle.getValueAtPosition((float)i / RAMP_SAMPLES, rampTable[i]);
+	const std::vector<float>& rampTable = bulgeRampTable();
 
 	// 1 = pushed by a collider, 2 = bulged; both get smoothed.
 	std::vector<unsigned char> state(vertexCount, 0);

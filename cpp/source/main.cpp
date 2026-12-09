@@ -29,7 +29,7 @@ static bool sourceProcs(const MFnPlugin& pluginFn)
 
 MStatus initializePlugin(MObject pluginObj)
 {
-	MFnPlugin pluginFn(pluginObj, "Nazmi 'printer' Yazici", "3.2.0", "Any");
+	MFnPlugin pluginFn(pluginObj, "Nazmi 'printer' Yazici", "3.2.1", "Any");
 
 	MStatus status = pluginFn.registerNode(CollisionDeformerNode::GetTypeName(),
 									CollisionDeformerNode::GetTypeId(),

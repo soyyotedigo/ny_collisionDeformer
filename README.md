@@ -45,7 +45,7 @@ cmake -S cpp/aztek -B build/aztek -DAZTEK_SOURCE=C:/repos/Aztek
 cmake --build build/aztek --config Release
 ```
 
-It writes "cpp/aztek/plug-ins/nyCollisionDeformer.dll" (`.so` on Linux) and "cpp/aztek/scripts/nyCollision_procs.mel". Aztek has no TBB, so this build runs its parallel loops on `std::thread` (`NYCOL_NO_TBB`, `cpp/source/Parallel.h`). Aztek finds the closest point on a collider by testing every triangle, so keep colliders low-poly there. In Aztek the plug-in's MEL procedures do not stay defined after it loads: source "nyCollision_procs.mel" and run `nyCollision_addMenus()` for the menu.
+It writes "cpp/aztek/plug-ins/nyCollisionDeformer.dll" (`.so` on Linux) and "cpp/aztek/scripts/nyCollision_procs.mel". Aztek has no TBB, so this build runs its parallel loops on `std::thread` (`NYCOL_NO_TBB`, `cpp/source/Parallel.h`). Aztek finds the closest point on a collider by testing every triangle, so keep colliders low-poly there. In Aztek the plug-in's MEL procedures do not stay defined after it loads: source "nyCollision_procs.mel" and run `nyCollision_addMenus()` for the menu. The Paint menu items open Aztek's Paint Attributes tool on the chosen map; painting a plug-in deformer's weights and maps needs an Aztek that supports them (the official 2.803 release does not).
 
 `cpp/tests/nyCollision_bench.py` times the deformer and checks collision, painted weights and every 3.0 feature inside Maya (`run()`, `features()`, `snapshot()`/`compare()`).
 
