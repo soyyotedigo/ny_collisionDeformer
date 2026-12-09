@@ -22,9 +22,7 @@
 #include <maya/MRampAttribute.h>
 #include <maya/MTime.h>
 
-#include <tbb/blocked_range.h>
-#include <tbb/parallel_for.h>
-#include <tbb/parallel_reduce.h>
+#include "Parallel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -421,7 +419,11 @@ CollisionDeformerNode::ColliderCache* CollisionDeformerNode::colliderFor(unsigne
 	MFnMeshData dataFn;
 	MObject copy = dataFn.create();
 	MFnMesh copier;
-	copier.copy(meshObj, copy);
+	MObject copied = copier.copy(meshObj, copy);
+	// Maya fills the owner; Aztek returns a new data object and leaves the
+	// owner empty.
+	if (MFnMesh(copy).numVertices() == 0 && !copied.isNull())
+		copy = copied;
 	std::unique_ptr<MMeshIntersector> intersector(new MMeshIntersector());
 	if (!intersector->create(copy, MMatrix::identity))
 	{

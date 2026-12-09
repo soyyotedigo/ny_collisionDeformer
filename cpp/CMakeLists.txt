@@ -18,6 +18,7 @@ add_library(nyCollisionDeformer SHARED
     source/main.cpp
     source/CollisionDeformer.cpp
     source/CollisionDeformer.h
+    source/Parallel.h
 )
 
 set_target_properties(nyCollisionDeformer PROPERTIES

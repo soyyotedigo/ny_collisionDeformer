@@ -383,12 +383,50 @@ proc string[] nyCollision_deformMenus()
     return $result;
 }
 
+// The deformer's commands, added to the current menu.
+proc nyCollision_fillMenu()
+{
+    menuItem -label "Create Collision Deformer"
+        -annotation "Select the collider, then the mesh to deform."
+        -command "nyCollision_create()";
+    menuItem -label "Add Collider"
+        -annotation "Select the new collider, then the deformed mesh."
+        -command "nyCollision_add()";
+    menuItem -label "Remove Collider"
+        -annotation "Select the collider, then the deformed mesh."
+        -command "nyCollision_remove()";
+    menuItem -divider true;
+    menuItem -label "Paint Collision Weights"
+        -annotation "Paint where the collision acts."
+        -command "nyCollision_paint(\"weights\")";
+    menuItem -label "Paint Bulge Weights"
+        -annotation "Paint where the bulge and the preserved volume go."
+        -command "nyCollision_paint(\"bulgeWeights\")";
+    menuItem -label "Paint Smooth Weights"
+        -annotation "Paint where the smoothing acts."
+        -command "nyCollision_paint(\"smoothWeights\")";
+    menuItem -label "Paint Collider Weights"
+        -annotation "Paint which vertices one collider affects (select that collider, or pick it in the dialog)."
+        -command "nyCollision_paintColliderWeights()";
+}
+
 global proc nyCollision_addMenus()
 {
     global string $gNyCollisionMenuItems[];
+    global string $gNyCollisionMainMenu;
+    global string $gMainWindow;
     nyCollision_removeMenus();
 
     string $menus[] = nyCollision_deformMenus();
+    // Hosts whose Deform menu scripts cannot reach (Aztek) get a menu of
+    // their own in the main menu bar.
+    if (size($menus) == 0 && $gMainWindow != "")
+    {
+        $gNyCollisionMainMenu = `menu -parent $gMainWindow -tearOff true -label "Collision Deformer" nyCollisionMainMenu`;
+        nyCollision_fillMenu();
+        setParent -menu ..;
+        return;
+    }
     for ($menu in $menus)
     {
         // Maya fills a Deform menu the first time it opens; fill it now so
@@ -400,28 +438,7 @@ global proc nyCollision_addMenus()
         $gNyCollisionMenuItems[size($gNyCollisionMenuItems)] =
             `menuItem -divider true -dividerLabel "Collision Deformer"`;
         string $sub = `menuItem -subMenu true -tearOff true -label "Collision Deformer"`;
-            menuItem -label "Create Collision Deformer"
-                -annotation "Select the collider, then the mesh to deform."
-                -command "nyCollision_create()";
-            menuItem -label "Add Collider"
-                -annotation "Select the new collider, then the deformed mesh."
-                -command "nyCollision_add()";
-            menuItem -label "Remove Collider"
-                -annotation "Select the collider, then the deformed mesh."
-                -command "nyCollision_remove()";
-            menuItem -divider true;
-            menuItem -label "Paint Collision Weights"
-                -annotation "Paint where the collision acts."
-                -command "nyCollision_paint(\"weights\")";
-            menuItem -label "Paint Bulge Weights"
-                -annotation "Paint where the bulge and the preserved volume go."
-                -command "nyCollision_paint(\"bulgeWeights\")";
-            menuItem -label "Paint Smooth Weights"
-                -annotation "Paint where the smoothing acts."
-                -command "nyCollision_paint(\"smoothWeights\")";
-            menuItem -label "Paint Collider Weights"
-                -annotation "Paint which vertices one collider affects (select that collider, or pick it in the dialog)."
-                -command "nyCollision_paintColliderWeights()";
+            nyCollision_fillMenu();
         setParent -menu ..;
         $gNyCollisionMenuItems[size($gNyCollisionMenuItems)] = $sub;
 
@@ -444,6 +461,10 @@ global proc nyCollision_addMenus()
 global proc nyCollision_removeMenus()
 {
     global string $gNyCollisionMenuItems[];
+    global string $gNyCollisionMainMenu;
+    if ($gNyCollisionMainMenu != "" && `menu -exists $gNyCollisionMainMenu`)
+        deleteUI -menu $gNyCollisionMainMenu;
+    $gNyCollisionMainMenu = "";
     for ($item in $gNyCollisionMenuItems)
     {
         if (`menuItem -exists $item`)

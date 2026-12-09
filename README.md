@@ -38,6 +38,15 @@ The plug-in is written to "cpp/maya2027/plug-ins" and "cpp/scripts/nyCollision_p
 
 Linux (Maya 2026): `cpp/build_linux.sh <maya image> [Maya or devkit folder]` compiles "cpp/maya2026/plug-ins/nyCollisionDeformer.so" with Docker, inside an image of Linux Maya 2026.
 
+**AZTEK**: [Aztek](https://github.com/srlegrand/Aztek) loads Maya scenes and plug-ins rebuilt with its own kit (Maya's `.mll` cannot load there). Build against the source of the Aztek you run, so the kit matches it:
+
+```
+cmake -S cpp/aztek -B build/aztek -DAZTEK_SOURCE=C:/repos/Aztek
+cmake --build build/aztek --config Release
+```
+
+It writes "cpp/aztek/plug-ins/nyCollisionDeformer.dll" (`.so` on Linux) and "cpp/aztek/scripts/nyCollision_procs.mel". Aztek has no TBB, so this build runs its parallel loops on `std::thread` (`NYCOL_NO_TBB`, `cpp/source/Parallel.h`). Aztek finds the closest point on a collider by testing every triangle, so keep colliders low-poly there. In Aztek the plug-in's MEL procedures do not stay defined after it loads: source "nyCollision_procs.mel" and run `nyCollision_addMenus()` for the menu.
+
 `cpp/tests/nyCollision_bench.py` times the deformer and checks collision, painted weights and every 3.0 feature inside Maya (`run()`, `features()`, `snapshot()`/`compare()`).
 
 **HOW TO USE**: For the initial setup, first select the collider object, then select the object that is going to deform and run the MEL command:
